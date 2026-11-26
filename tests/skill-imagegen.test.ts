@@ -242,7 +242,7 @@ describe("copilot-api-imagegen helpers", () => {
       buildOutputPaths("out/hero", "png", 2, undefined, (msg) => {
         warn += msg
       }),
-    ).toEqual(["out/hero-1.png", "out/hero-2.png"])
+    ).toEqual([path.join("out", "hero-1.png"), path.join("out", "hero-2.png")])
     expect(
       buildOutputPaths("out/ignored.png", "webp", 2, "custom-dir", () => {}),
     ).toEqual([
