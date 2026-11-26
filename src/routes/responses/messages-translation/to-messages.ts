@@ -428,6 +428,16 @@ export function translateInputAgentMessage(
   item: ResponseInputAgentMessage,
   messages: Array<AnthropicInputMessage>,
 ): void {
+  if (
+    Array.isArray(item.content)
+    && item.content.some(
+      (part: unknown) => getItemType(part) === "encrypted_content",
+    )
+  ) {
+    throw new ResponsesMessagesTranslationError(
+      "Messages cannot represent encrypted agent history. Resume with a native Responses provider.",
+    )
+  }
   const content = translateUserContent(item.content, "agent_message.content")
   messages.push({ role: "user", content })
 }

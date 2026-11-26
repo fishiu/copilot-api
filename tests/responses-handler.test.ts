@@ -809,6 +809,48 @@ describe("Responses Messages compaction replay", () => {
 })
 
 describe("responses reasoning transport isolation", () => {
+  test("rejects protected history without dispatching a Messages completion", async () => {
+    state.models = {
+      object: "list",
+      data: [
+        {
+          capabilities: { limits: { max_prompt_tokens: 128000 } },
+          id: "messages-test",
+          supported_endpoints: ["/v1/messages"],
+        },
+      ],
+    } as typeof state.models
+    const handleMessages = mock(() => Promise.resolve(new Response()))
+    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+
+    const response = await createApp().request("/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "messages-test",
+        input: [
+          {
+            type: "agent_message",
+            author: "agent-a",
+            recipient: "agent-b",
+            content: [
+              {
+                type: "encrypted_content",
+                encrypted_content: "opaque-test-value",
+              },
+            ],
+          },
+        ],
+      }),
+    })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      error: { type: "invalid_request_error" },
+    })
+    expect(handleMessages).not.toHaveBeenCalled()
+  })
+
   test("keeps only Messages reasoning when switching to a Messages model", async () => {
     state.models = {
       object: "list",
