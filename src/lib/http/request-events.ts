@@ -71,6 +71,15 @@ export function requestEventsMiddleware(
     let status = 0
     const finish = (outcome: GatewayPluginEvents["request.end"]["outcome"]) => {
       if (finished) return
+      const frames = timing.nativeResponsesFrames
+      if (
+        outcome === "cancelled"
+        && !timing.protocolFailed
+        && frames?.completedAt !== undefined
+        && frames.delivered >= frames.completedAt
+      ) {
+        outcome = "completed"
+      }
       if (outcome === "completed" && timing.protocolFailed) {
         outcome = "error"
       }
@@ -143,32 +152,37 @@ export function requestEventsMiddleware(
         return
       }
       const reader = (response.body as ReadableStream<Uint8Array>).getReader()
-      const body = new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          try {
-            const result = await reader.read()
-            if (result.done) {
-              finish(status >= 400 ? "error" : "completed")
-              controller.close()
+      const body = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            try {
+              const result = await reader.read()
+              if (result.done) {
+                finish(status >= 400 ? "error" : "completed")
+                controller.close()
+                reader.releaseLock()
+                return
+              }
+              controller.enqueue(result.value)
+              if (timing.nativeResponsesFrames)
+                timing.nativeResponsesFrames.delivered++
+            } catch (error) {
+              finish("error")
+              controller.error(error)
               reader.releaseLock()
-              return
             }
-            controller.enqueue(result.value)
-          } catch (error) {
-            finish("error")
-            controller.error(error)
-            reader.releaseLock()
-          }
+          },
+          async cancel(reason) {
+            finish("cancelled")
+            try {
+              await reader.cancel(reason)
+            } finally {
+              reader.releaseLock()
+            }
+          },
         },
-        async cancel(reason) {
-          finish("cancelled")
-          try {
-            await reader.cancel(reason)
-          } finally {
-            reader.releaseLock()
-          }
-        },
-      })
+        timing.nativeResponsesFrames ? { highWaterMark: 0 } : undefined,
+      )
       c.res = new Response(body, {
         status: response.status,
         statusText: response.statusText,

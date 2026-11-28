@@ -196,101 +196,148 @@ describe("stored User-Agent", () => {
 
 describe("persisted request timing", () => {
   test.each([
-    { type: "response.completed", named: true },
-    { type: "response.failed", named: true },
-    { type: "response.failed", named: false },
-  ])("tracks actual Responses timing: %j", async ({ type, named }) => {
-    const { createServer } = await import("~/server")
-    const { responsesHandlerDependencies } = await import(
-      "~/routes/responses/handler"
-    )
-    const original = { ...responsesHandlerDependencies }
-    responsesHandlerDependencies.resolveMappedModel = (model) => model
-    responsesHandlerDependencies.findEndpointModel = (id) => ({
-      id,
-      name: id,
-      object: "model",
-      model_picker_enabled: true,
-      preview: false,
-      vendor: "test",
-      version: "1",
-      supported_endpoints: ["/responses"],
-      capabilities: {
-        family: "test",
-        limits: {},
-        object: "model_capabilities",
-        supports: {},
-        tokenizer: "test",
-        type: "chat",
-      },
-    })
-    let reads = 0
-    responsesHandlerDependencies.createResponses = () =>
-      Promise.resolve(
-        (async function* () {
-          await Promise.resolve()
-          now = 300
-          reads++
-          yield {
-            event: "response.output_item.added",
-            data: JSON.stringify({
-              type: "response.output_item.added",
-              sequence_number: 1,
-              output_index: 0,
-              item: { type: "reasoning", id: "r", summary: [] },
-            }),
-          }
-          now = 1300
-          reads++
-          yield {
-            event: named ? type : undefined,
-            data: JSON.stringify({
-              type,
-              sequence_number: 2,
-              response: {
-                id: "resp",
-                object: "response",
-                status: type === "response.failed" ? "failed" : "completed",
-                model: "test-model",
-                output: [],
-                usage: {
-                  input_tokens: 10,
-                  output_tokens: 50,
-                  total_tokens: 60,
-                },
-              },
-            }),
-          }
-        })(),
+    { type: "response.completed", named: true, closeAfter: "eof" },
+    { type: "response.failed", named: true, closeAfter: "eof" },
+    { type: "response.failed", named: false, closeAfter: "eof" },
+    { type: "response.completed", named: true, closeAfter: "terminal" },
+    { type: "response.completed", named: false, closeAfter: "first" },
+    { type: "response.incomplete", named: true, closeAfter: "terminal" },
+    { type: "response.failed", named: true, closeAfter: "terminal" },
+  ])(
+    "tracks actual Responses timing: %j",
+    async ({ type, named, closeAfter }) => {
+      const { createServer } = await import("~/server")
+      const { responsesHandlerDependencies } = await import(
+        "~/routes/responses/handler"
       )
-    try {
-      const response = await createServer({
-        port: 5000,
-        getApiKeys: () => [],
-      }).request("/v1/responses", {
-        method: "POST",
-        body: JSON.stringify({
-          model: "test-model",
-          input: "hello",
-          stream: true,
-        }),
+      const original = { ...responsesHandlerDependencies }
+      responsesHandlerDependencies.resolveMappedModel = (model) => model
+      responsesHandlerDependencies.findEndpointModel = (id) => ({
+        id,
+        name: id,
+        object: "model",
+        model_picker_enabled: true,
+        preview: false,
+        vendor: "test",
+        version: "1",
+        supported_endpoints: ["/responses"],
+        capabilities: {
+          family: "test",
+          limits: {},
+          object: "model_capabilities",
+          supports: {},
+          tokenizer: "test",
+          type: "chat",
+        },
       })
-      const text = await response.text()
-      expect(text).toContain('"type":"reasoning"')
-      expect(text).toContain(`"type":"${type}"`)
-      expect(text.includes(`event: ${type}`)).toBe(named)
-      expect(reads).toBe(2)
-      expect((await events()).items[0]).toMatchObject({
-        first_token_ms: 200,
-        duration_ms: 1200,
-        request_outcome: type === "response.failed" ? "error" : "completed",
-        output_tokens_per_second: type === "response.failed" ? null : 50,
-        output_tokens: 50,
-      })
-    } finally {
-      Object.assign(responsesHandlerDependencies, original)
-    }
-  })
+      const eof = Promise.withResolvers<void>()
+      const finalized = Promise.withResolvers<void>()
+      let reads = 0
+      responsesHandlerDependencies.createResponses = () =>
+        Promise.resolve(
+          (async function* () {
+            await Promise.resolve()
+            now = 300
+            reads++
+            yield {
+              event: "response.output_item.added",
+              data: JSON.stringify({
+                type: "response.output_item.added",
+                sequence_number: 1,
+                output_index: 0,
+                item: { type: "reasoning", id: "r", summary: [] },
+              }),
+            }
+            now = 1300
+            reads++
+            yield {
+              event: named ? type : undefined,
+              data: JSON.stringify({
+                type,
+                sequence_number: 2,
+                response: {
+                  id: "resp",
+                  object: "response",
+                  status: type.slice("response.".length),
+                  model: "test-model",
+                  output: [],
+                  usage: {
+                    input_tokens: 10,
+                    output_tokens: 50,
+                    total_tokens: 60,
+                  },
+                },
+              }),
+            }
+            if (closeAfter !== "eof") await eof.promise
+            finalized.resolve()
+          })(),
+        )
+      try {
+        const response = await createServer({
+          port: 5000,
+          getApiKeys: () => [],
+        }).request("/v1/responses", {
+          method: "POST",
+          body: JSON.stringify({
+            model: "test-model",
+            input: "hello",
+            stream: true,
+          }),
+        })
+        const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+        const decoder = new TextDecoder()
+        let text = ""
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          text += decoder.decode(value)
+          if (
+            closeAfter === "first"
+            || (closeAfter === "terminal" && text.includes(`"type":"${type}"`))
+          ) {
+            await reader.cancel()
+            eof.resolve()
+            break
+          }
+        }
+        await finalized.promise
+        // The handler records the usage in its finally block after iteration.
+        await Bun.sleep(0)
+        expect(text).toContain('"type":"reasoning"')
+        expect(text.includes(`"type":"${type}"`)).toBe(closeAfter !== "first")
+        expect(text.includes(`event: ${type}`)).toBe(
+          named && closeAfter !== "first",
+        )
+        expect(reads).toBe(2)
+        const cancelled =
+          closeAfter === "first"
+          || (closeAfter === "terminal" && type !== "response.completed")
+        const outcome =
+          cancelled ? "cancelled"
+          : type === "response.failed" ? "error"
+          : "completed"
+        const rows = (await events()).items
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({
+          first_token_ms: 200,
+          request_outcome: outcome,
+          input_tokens: 10,
+          output_tokens: 50,
+          total_tokens: 60,
+        })
+        if (closeAfter === "eof") {
+          expect(rows[0]?.duration_ms).toBe(1200)
+          expect(rows[0]?.output_tokens_per_second).toBe(
+            type === "response.failed" ? null : 50,
+          )
+        }
+      } finally {
+        eof.resolve()
+        Object.assign(responsesHandlerDependencies, original)
+      }
+    },
+  )
 
   test.each([false, true])(
     "records thinking TTFT and completes early usage with plugins=%s",

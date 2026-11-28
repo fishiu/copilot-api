@@ -6,6 +6,7 @@ export interface RequestTiming {
   durationMs: number | null
   outcome: RequestOutcome
   protocolFailed?: boolean
+  nativeResponsesFrames?: { delivered: number; completedAt?: number }
   hasUsage: boolean
   recordFirstToken: () => void
 }

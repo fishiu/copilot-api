@@ -264,10 +264,13 @@ export const handleResponses = async (c: Context) => {
 
   if (isStreamingRequested(payload) && isResponsesStream(response)) {
     logger.debug("Forwarding native Responses stream")
+    const timing = requestContext.getStore()?.requestTiming
+    if (timing) timing.nativeResponsesFrames = { delivered: 0 }
     return streamSSE(c, async (stream) => {
       const idTracker = createStreamIdTracker()
       const terminalTracker = createResponsesStreamTerminalTracker(publicModel)
       let usage: UsageTokens = {}
+      let frameNumber = 0
       const iterator = response[Symbol.asyncIterator]()
 
       try {
@@ -291,11 +294,21 @@ export const handleResponses = async (c: Context) => {
             }
           }
 
-          await writeSSEIfConnected(
-            stream,
-            createCopilotResponsesSseMessage(chunk, parsedEvent, idTracker),
-            parsedEvent?.type,
+          const message = createCopilotResponsesSseMessage(
+            chunk,
+            parsedEvent,
+            idTracker,
           )
+          // Hono emits one body chunk per writeSSE call. The accounting
+          // middleware counts only chunks handed to a downstream read.
+          frameNumber++
+          if (
+            parsedEvent?.type === "response.completed"
+            && timing?.nativeResponsesFrames
+          ) {
+            timing.nativeResponsesFrames.completedAt = frameNumber
+          }
+          await writeSSEIfConnected(stream, message, parsedEvent?.type)
         }
       } finally {
         await iterator.return?.()
