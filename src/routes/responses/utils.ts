@@ -2,7 +2,6 @@ import type {
   ResponseContextManagementCompactionItem,
   ResponseCustomToolCallOutputItem,
   ResponseFunctionCallOutputItem,
-  ResponseInputAgentMessage,
   ResponseInputContent,
   ResponseInputImage,
   ResponseInputItem,
@@ -174,40 +173,21 @@ const COPILOT_UNSUPPORTED_INPUT_ITEM_FIELDS = [
   "internal_chat_message_metadata_passthrough",
 ] as const
 
-const isInputAgentMessage = (
-  item: ResponseInputItem,
-): item is ResponseInputAgentMessage => item.type === "agent_message"
-
-export const normalizeGuardianAgentMessages = (
+export const cannotForwardGuardianHistory = (
   payload: ResponsesPayload,
-): number => {
-  if (
-    !payload.prompt_cache_key?.startsWith("guardia")
-    || payload.text?.format?.type !== "json_schema"
-    || !Array.isArray(payload.input)
-  ) {
-    return 0
-  }
-
-  let normalizedCount = 0
-  payload.input = payload.input.map((item: ResponseInputItem) => {
-    if (!isInputAgentMessage(item)) return item
-
-    const agentMessage = item
-    normalizedCount += 1
-    return {
-      type: "message",
-      role: "user",
-      // Discard encrypted blocks to fix Copilot's error:
-      // "Encrypted function output content could not be decrypted or decoded."
-      content: agentMessage.content.filter(
-        (part) => part.type !== "encrypted_content",
-      ),
-    } satisfies ResponseInputMessage
-  })
-
-  return normalizedCount
-}
+  useMessagesFallback: boolean,
+): boolean =>
+  !!payload.prompt_cache_key?.startsWith("guardia")
+  && payload.text?.format?.type === "json_schema"
+  && Array.isArray(payload.input)
+  && payload.input.some(
+    (item) =>
+      item.type === "agent_message"
+      && (useMessagesFallback
+        || COPILOT_UNSUPPORTED_INPUT_ITEM_FIELDS.some((field) =>
+          Object.hasOwn(item, field),
+        )),
+  )
 
 export const sanitizeUnsupportedInputFields = (
   payload: ResponsesPayload,

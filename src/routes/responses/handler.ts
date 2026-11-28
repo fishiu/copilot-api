@@ -52,7 +52,7 @@ import {
   getResponsesTransportForModel,
   getResponsesRequestOptions,
   hasTerminalCompactionTrigger,
-  normalizeGuardianAgentMessages,
+  cannotForwardGuardianHistory,
   normalizeInputImageDetails,
   normalizeResponsesReasoningContext,
   normalizeResponsesReasoningEffort,
@@ -145,6 +145,18 @@ export const handleResponses = async (c: Context) => {
     selectedModel,
     responsesTransport,
   )
+  if (cannotForwardGuardianHistory(payload, useMessagesFallback)) {
+    return c.json(
+      {
+        error: {
+          type: "invalid_request_error",
+          message:
+            "This route cannot preserve the original Guardian agent history.",
+        },
+      },
+      400,
+    )
+  }
   if (useMessagesFallback) {
     filterReasoningForTransport(payload, true)
     return await handleResponsesViaMessages(c, {
@@ -184,13 +196,6 @@ export const handleResponses = async (c: Context) => {
     fallbackSessionId,
     model: payload.model,
   })
-
-  const normalizedAgentMessageCount = normalizeGuardianAgentMessages(payload)
-  if (normalizedAgentMessageCount > 0) {
-    logger.debug(
-      `Translated ${normalizedAgentMessageCount} Guardian agent message(s) to user messages before forwarding to Copilot Responses`,
-    )
-  }
 
   const sanitizedUnsupportedFieldCount = sanitizeUnsupportedInputFields(payload)
   if (sanitizedUnsupportedFieldCount > 0) {
