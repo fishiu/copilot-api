@@ -24,8 +24,7 @@ import {
   validateConfigContent,
 } from "~/lib/config/config-editor"
 import {
-  appendGatewayLog,
-  attachConsolaLogBuffer,
+  appendGatewayAccessLog,
   clearGatewayLogs,
   getGatewayLogs,
   MAX_GATEWAY_LOG_ENTRIES,
@@ -43,7 +42,6 @@ const originalPaths = {
 }
 const originalGitHubToken = state.githubToken
 const originalModels = state.models
-const originalConsolaLevel = consola.level
 const originalSqliteDbPath = process.env.COPILOT_API_SQLITE_DB_PATH
 
 let tempDir = ""
@@ -76,7 +74,6 @@ afterEach(async () => {
   } else {
     process.env.COPILOT_API_SQLITE_DB_PATH = originalSqliteDbPath
   }
-  consola.level = originalConsolaLevel
   state.githubToken = originalGitHubToken
   state.models = originalModels
   invalidateConfigCache()
@@ -549,14 +546,11 @@ describe("admin console APIs", () => {
     const app = createServer()
     const headers = { "x-api-key": "admin-secret" }
 
-    expect(appendGatewayLog("   ")).toBeNull()
-    const first = appendGatewayLog("server started")
-    const second = appendGatewayLog("request completed\n")
-    expect(first?.sequence).toBe(1)
-    expect(second?.sequence).toBe(2)
-
-    // Issue a non-logs request to verify Hono access logs are forwarded without self-logging /admin/logs.
-    await app.request("/admin/status", { headers })
+    app.get("/fixture/:item", (c) => c.text("fixture"))
+    consola.info("terminal-only-fixture")
+    await app.request("/unknown-fixture", { headers })
+    await app.request("/fixture/private-fixture", { headers })
+    await app.request("/admin/status?filter=query-fixture", { headers })
 
     const allRes = await app.request("/admin/logs", { headers })
     expect(allRes.status).toBe(200)
@@ -567,24 +561,16 @@ describe("admin console APIs", () => {
       sequence: number
       text: string
     }>
-    expect(allLogs.some((entry) => entry.text === "server started\n")).toBe(
-      true,
-    )
-    expect(allLogs.some((entry) => entry.text === "request completed\n")).toBe(
-      true,
-    )
-    expect(
-      allLogs.some((entry) => entry.text.includes("GET /admin/status")),
-    ).toBe(true)
-    expect(allLogs.some((entry) => entry.text.includes("/admin/logs"))).toBe(
-      false,
-    )
+    expect(allLogs).toEqual([
+      { sequence: 1, text: "GET /fixture/:item 200\n" },
+      { sequence: 2, text: "GET /admin/status 200\n" },
+    ])
 
     const sinceRes = await app.request("/admin/logs?since=1", { headers })
     expect(sinceRes.status).toBe(200)
     expect(sinceRes.headers.get("x-gateway-instance-id")).toBe(instanceId)
     const sinceLogs = (await sinceRes.json()) as Array<{ sequence: number }>
-    expect(sinceLogs.every((entry) => entry.sequence > 1)).toBe(true)
+    expect(sinceLogs).toEqual(allLogs.slice(1))
 
     const clearRes = await app.request("/admin/logs", {
       method: "DELETE",
@@ -598,30 +584,10 @@ describe("admin console APIs", () => {
 
     // Verify buffer cap drops older entries.
     for (let i = 0; i < MAX_GATEWAY_LOG_ENTRIES + 5; i += 1) {
-      appendGatewayLog(`line-${i}`)
+      appendGatewayAccessLog("GET", "/", 200)
     }
     expect(getGatewayLogs()).toHaveLength(MAX_GATEWAY_LOG_ENTRIES)
     expect(clearGatewayLogs()).toBeGreaterThan(MAX_GATEWAY_LOG_ENTRIES)
-
-    // Consola reporter forwards messages into the buffer.
-    consola.level = 3
-    attachConsolaLogBuffer()
-    attachConsolaLogBuffer()
-    const circular: Record<string, unknown> = {}
-    circular.self = circular
-    consola.info(
-      "hello console buffer",
-      { ok: true },
-      new Error("boom"),
-      circular,
-    )
-    expect(
-      getGatewayLogs().some(
-        (entry) =>
-          entry.text.includes("hello console buffer")
-          && entry.text.includes("boom"),
-      ),
-    ).toBe(true)
 
     resetGatewayLogsForTest()
     const restarted = await app.request("/admin/logs", { headers })

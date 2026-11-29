@@ -321,11 +321,28 @@ describe("desktop-promo-media demo recorder helpers", () => {
             ],
           }),
         loadProviderModelOptions: () => Promise.resolve({}),
-        createClientIntegrations: () => ({
-          getState: () =>
-            Promise.resolve({
-              configPath: path.join(fakeHome, ".claude", "settings.json"),
-            }),
+        createClientIntegrations: ({
+          getGateway,
+        }: {
+          getGateway: () => Promise<{ apiKeys: Array<string> }>
+        }) => ({
+          getState: async () => {
+            const gateway = await getGateway()
+            return {
+              ...gateway,
+              restrictedKeys: [{ id: "fixture", key: "restricted-fixture" }],
+              clients: [
+                {
+                  state:
+                    gateway.apiKeys.includes("client-super-secret") ?
+                      "configured"
+                    : "outdated",
+                  configPath: path.join(fakeHome, "client.json"),
+                },
+              ],
+              harnessProfiles: [],
+            }
+          },
           getModels: (client: string) =>
             Promise.resolve([{ id: `${client}-model` }]),
         }),
@@ -364,6 +381,11 @@ describe("desktop-promo-media demo recorder helpers", () => {
     expect(serialized).not.toContain("client-super-secret")
     expect(serialized).not.toContain("provider-secret-key")
     expect(serialized).not.toContain("tester")
+    expect(snapshot.clientState).toMatchObject({
+      apiKeys: ["demo-client-key"],
+      clients: [{ state: "configured" }],
+    })
+    expect(serialized).not.toContain("restricted-fixture")
     expect(snapshot.version).toBe("2.9.99")
     expect(snapshot.modelCount).toBe(1)
     expect(snapshot.cacheRate).toBe("90.0")

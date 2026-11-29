@@ -1,6 +1,6 @@
 import { apiKeyPolicyMiddleware } from "./lib/auth/api-key-policy"
 import {
-  appendGatewayLog,
+  appendGatewayAccessLog,
   GATEWAY_INSTANCE_HEADER,
 } from "./lib/logs/server-log-buffer"
 import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
@@ -12,6 +12,7 @@ import { createConsoleRoutes } from "./routes/console/route"
 import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { logger } from "hono/logger"
+import { matchedRoutes } from "hono/route"
 import fsPromises from "node:fs/promises"
 
 import {
@@ -89,15 +90,15 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   const networkExposed = options.networkExposed ?? false
 
   server.use(traceIdMiddleware)
-  server.use(
-    logger((message, ...rest) => {
-      console.log(message, ...rest)
-      const line = [message, ...rest].join(" ")
-      if (!/\s\/admin\/logs(?:[?\s]|$)/.test(line)) {
-        appendGatewayLog(line)
-      }
-    }),
-  )
+  server.use(logger())
+  server.use(async (c, next) => {
+    await next()
+    const route = matchedRoutes(c).findLast((match) => match.method !== "ALL")
+    if (route && route.path !== "/admin/logs") {
+      const method = c.req.method === "HEAD" ? "HEAD" : route.method
+      appendGatewayAccessLog(method, route.path, c.res.status)
+    }
+  })
   server.use(
     cors({
       ...(networkExposed ? { origin: resolveSameOriginCorsOrigin } : {}),

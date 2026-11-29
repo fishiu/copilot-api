@@ -113,11 +113,6 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   const tlsModule = await import("./lib/http/tls")
   tlsModule.enableSystemCACompat()
 
-  const { attachConsolaLogBuffer } = await import(
-    "./lib/logs/server-log-buffer"
-  )
-  attachConsolaLogBuffer()
-
   consola.options.throttle = 0
 
   const config = mergeConfigWithDefaults()

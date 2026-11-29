@@ -1,4 +1,3 @@
-import consola, { type ConsolaReporter } from "consola"
 import crypto from "node:crypto"
 
 export const MAX_GATEWAY_LOG_ENTRIES = 2_000
@@ -12,35 +11,17 @@ export interface GatewayLogRecord {
 let instanceId: string = crypto.randomUUID()
 let nextSequence = 0
 const gatewayLogs: Array<GatewayLogRecord> = []
-let reporterAttached = false
 
 export function getGatewayLogInstanceId(): string {
   return instanceId
 }
 
-const ANSI_ESCAPE_RE = new RegExp(
-  `${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`,
-  "g",
-)
-
-function stripAnsi(input: string): string {
-  return input.replace(ANSI_ESCAPE_RE, "")
-}
-
-function formatArg(value: unknown): string {
-  if (typeof value === "string") return value
-  if (value instanceof Error) return value.stack ?? value.message
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return String(value)
-  }
-}
-
-export function appendGatewayLog(message: string): GatewayLogRecord | null {
-  const cleaned = stripAnsi(message)
-  const text = cleaned.endsWith("\n") ? cleaned : `${cleaned}\n`
-  if (text.trim().length === 0) return null
+export function appendGatewayAccessLog(
+  method: string,
+  route: string,
+  status: number,
+): GatewayLogRecord {
+  const text = `${method} ${route} ${status}\n`
 
   nextSequence += 1
   const entry: GatewayLogRecord = { sequence: nextSequence, text }
@@ -65,20 +46,4 @@ export function resetGatewayLogsForTest(): void {
   instanceId = crypto.randomUUID()
   nextSequence = 0
   gatewayLogs.length = 0
-}
-
-export function attachConsolaLogBuffer(): void {
-  if (reporterAttached) return
-  reporterAttached = true
-
-  const reporter: ConsolaReporter = {
-    log(logObj) {
-      const parts = logObj.args.map(formatArg).filter(Boolean)
-      if (parts.length === 0) return
-      const timestamp = new Date(logObj.date).toISOString()
-      const level = logObj.type.toUpperCase()
-      appendGatewayLog(`[${timestamp}] [${level}] ${parts.join(" ")}`)
-    },
-  }
-  consola.addReporter(reporter)
 }

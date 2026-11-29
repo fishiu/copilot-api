@@ -99,13 +99,16 @@ export function maskManagedKeys(rawApiKeys) {
 export function maskProviderManagement(providerManagementRaw) {
   const rawProviders = providerManagementRaw?.providers
   return {
-    ...providerManagementRaw,
+    configPath: "",
     providers:
       Array.isArray(rawProviders) ?
         rawProviders.map((v) =>
           v && typeof v === "object" ?
             {
-              ...v,
+              name: v.name,
+              type: v.type,
+              enabled: v.enabled,
+              agentsModels: v.agentsModels,
               ...("apiKey" in v && v.apiKey ? { apiKey: "••••••••" } : {}),
             }
           : v,
@@ -282,7 +285,16 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
   let claudeModels = []
   let codexModels = []
   try {
-    clientState = maskPathsDeep(await clients.getState(), home)
+    const state = await clients.getState()
+    clientState = maskPathsDeep(
+      {
+        baseUrl: state.baseUrl,
+        apiKeys: firstClientKey ? ["demo-client-key"] : [],
+        clients: state.clients,
+        harnessProfiles: state.harnessProfiles,
+      },
+      home,
+    )
   } catch {
     clientState = null
   }
