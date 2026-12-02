@@ -54,6 +54,7 @@ import type {
   ResponsesResult,
   ResponseStreamEvent,
 } from "~/lib/types/responses"
+import { isCodexUserAgent } from "~/routes/models/codex-models"
 import { createChatCompletions as createCopilotChatCompletions } from "~/services/copilot/create-chat-completions"
 import { createMessages as createCopilotMessages } from "~/services/copilot/create-messages"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
@@ -109,6 +110,7 @@ interface MessagesFlowOptions extends FlowBaseOptions {
 
 interface ChatCompletionsFlowOptions extends FlowBaseOptions {
   selectedModel?: Model
+  omitTrailingThinkingSignature?: boolean
 }
 
 const assertStructuredOutputSupport = (
@@ -166,6 +168,7 @@ export const handleWithChatCompletions = async (
     sessionId,
     compactType,
     forwardStructuredOutput,
+    omitTrailingThinkingSignature,
   } = options
   assertStructuredOutputSupport(
     anthropicPayload,
@@ -198,6 +201,9 @@ export const handleWithChatCompletions = async (
       requestId,
       sessionId,
       compactType,
+      applyResponsesBodyLimit:
+        options.usageEndpoint === "responses"
+        && isCodexUserAgent(c.req.header("user-agent")),
     },
   )
 
@@ -215,6 +221,11 @@ export const handleWithChatCompletions = async (
   }
 
   logger.debug("Streaming response from Copilot")
+  if (omitTrailingThinkingSignature) {
+    logger.debug(
+      "Omitting trailing finish-chunk thinking signature for Claude print-mode stream",
+    )
+  }
   return streamSSE(c, async (stream) => {
     let usage: UsageTokens = {}
     const streamState: AnthropicStreamState = {
@@ -247,7 +258,9 @@ export const handleWithChatCompletions = async (
             ),
           }
         }
-        const events = translateChunkToAnthropicEvents(chunk, streamState)
+        const events = translateChunkToAnthropicEvents(chunk, streamState, {
+          omitTrailingThinkingSignature,
+        })
 
         for (const event of events) {
           const eventData = JSON.stringify(event)
