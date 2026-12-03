@@ -41,6 +41,7 @@ import { createResponses as createCopilotResponses } from "~/services/copilot/cr
 import { createResponsesErrorServerSentEventChunk } from "~/services/responses-websocket-helpers"
 
 import { handleResponsesViaMessages } from "./messages-handler"
+import { getPlaintextV2HistoryError } from "./plaintext-v2-history"
 import { createResponsesStreamTerminalTracker } from "./stream-failure"
 import {
   createCopilotResponsesSseMessage,
@@ -158,6 +159,16 @@ export const handleResponses = async (c: Context) => {
             "This route cannot preserve the original Guardian agent history.",
         },
       },
+      400,
+    )
+  }
+  const historyError = getPlaintextV2HistoryError(
+    payload,
+    process.env.CAPI_PLAINTEXT_V2_MODELS,
+  )
+  if (historyError) {
+    return c.json(
+      { error: { type: "invalid_request_error", message: historyError } },
       400,
     )
   }
