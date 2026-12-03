@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import { runCommand } from "citty"
+import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -32,7 +33,9 @@ test("registered check and legacy launcher report the same home without starting
   const expected = { apiHome, callbackTimeoutMs: 600_000, startsGateway: false }
 
   await runCommand(auth, { rawArgs: ["codex-login-600", "--check"] })
-  expect(JSON.parse(log.mock.calls[0][0])).toEqual(expected)
+  const output: unknown = log.mock.calls[0][0]
+  assert(typeof output === "string")
+  expect(JSON.parse(output)).toEqual(expected)
   expect(login).not.toHaveBeenCalled()
 
   const script = Bun.spawnSync({
@@ -51,15 +54,17 @@ test("registered login requires an explicit home and passes ten minutes to OAuth
     new Error("stubbed OAuth"),
   )
   delete process.env.COPILOT_API_HOME
-  await expect(
+  await assert.rejects(
     runCommand(auth, { rawArgs: ["codex-login-600"] }),
-  ).rejects.toThrow("Set COPILOT_API_HOME to the original instance home")
+    /Set COPILOT_API_HOME to the original instance home/u,
+  )
   expect(login).not.toHaveBeenCalled()
 
   process.env.COPILOT_API_HOME = apiHome
-  await expect(
+  await assert.rejects(
     runCommand(auth, { rawArgs: ["codex-login-600"] }),
-  ).rejects.toThrow("stubbed OAuth")
+    /stubbed OAuth/u,
+  )
   expect(login).toHaveBeenCalledTimes(1)
   expect(login.mock.calls[0][0].callbackTimeoutMs).toBe(600_000)
   expect(fs.existsSync(apiHome)).toBe(false)
