@@ -546,8 +546,12 @@ async function configureQuickProvider(
   )
 }
 
-async function loginWithCodex(alias?: string): Promise<void> {
+async function loginWithCodex(
+  alias?: string,
+  callbackTimeoutMs?: number,
+): Promise<void> {
   const credentials = await loginCodex({
+    callbackTimeoutMs,
     onAuth(info) {
       consola.info("Open the following URL to authenticate with Codex:")
       consola.log(info.url)
@@ -571,6 +575,22 @@ async function loginWithCodex(alias?: string): Promise<void> {
   consola.success(
     `Codex provider config written to ${PATHS.CONFIG_PATH} and credentials written to ${PATHS.CODEX_CREDENTIAL_PATH}`,
   )
+}
+
+export async function runCodexLongLogin(check: boolean): Promise<void> {
+  const apiHome = process.env.COPILOT_API_HOME
+  if (!apiHome)
+    throw new Error("Set COPILOT_API_HOME to the original instance home")
+  const callbackTimeoutMs = 600_000
+  if (check) {
+    console.log(
+      JSON.stringify({ callbackTimeoutMs, apiHome, startsGateway: false }),
+    )
+    return
+  }
+  const { enableSystemCACompat } = await import("./lib/http/tls")
+  enableSystemCACompat()
+  await loginWithCodex(undefined, callbackTimeoutMs)
 }
 
 async function loginWithProvider(
@@ -912,6 +932,23 @@ export const auth = defineCommand({
   args: authArgs,
   subCommands: {
     codex: authCodex,
+    "codex-login-600": defineCommand({
+      meta: {
+        name: "codex-login-600",
+        description:
+          "Allow ten minutes for Codex login in the selected COPILOT_API_HOME",
+      },
+      args: {
+        check: {
+          type: "boolean",
+          description:
+            "Print the instance home and deadline without starting login",
+        },
+      },
+      run({ args }) {
+        return runCodexLongLogin(Boolean(args.check))
+      },
+    }),
     xai: defineCommand({
       meta: { name: "xai", description: "Manage stored xAI accounts" },
       args: authAccountArgs,

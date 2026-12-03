@@ -45,15 +45,19 @@ export interface LoginCodexOptions {
   onPrompt: (message: string) => Promise<string>
   onProgress?: (message: string) => void
   signal?: AbortSignal
+  callbackTimeoutMs?: number
 }
 
 export class CodexOAuthError extends Error {
   readonly reason: "callback_timeout" | "callback_unavailable"
 
-  constructor(reason: CodexOAuthError["reason"]) {
+  constructor(
+    reason: CodexOAuthError["reason"],
+    callbackTimeoutMs = CALLBACK_TIMEOUT_MS,
+  ) {
     super(
       reason === "callback_timeout" ?
-        "Codex authorization timed out after 2 minutes"
+        `Codex authorization timed out after ${callbackTimeoutMs / 60_000} minutes`
       : "Could not listen for Codex authorization on port 1455",
     )
     this.reason = reason
@@ -352,6 +356,7 @@ async function createAuthorizationFlow(): Promise<{
 async function waitForAuthorizationCode(
   state: string,
   signal?: AbortSignal,
+  callbackTimeoutMs = CALLBACK_TIMEOUT_MS,
 ): Promise<string> {
   signal?.throwIfAborted()
   let resolveCode: ((code: string | null) => void) | undefined
@@ -418,10 +423,10 @@ async function waitForAuthorizationCode(
   signal?.addEventListener("abort", onAbort, { once: true })
   try {
     signal?.throwIfAborted()
-    timeout = setTimeout(() => resolveCode?.(null), CALLBACK_TIMEOUT_MS)
+    timeout = setTimeout(() => resolveCode?.(null), callbackTimeoutMs)
     const code = await waitForCode
     signal?.throwIfAborted()
-    if (!code) throw new CodexOAuthError("callback_timeout")
+    if (!code) throw new CodexOAuthError("callback_timeout", callbackTimeoutMs)
     return code
   } finally {
     clearTimeout(timeout)
@@ -455,7 +460,11 @@ export async function loginCodex(
   let code: string | null = null
   let callbackError: CodexOAuthError | undefined
   try {
-    code = await waitForAuthorizationCode(state, options.signal)
+    code = await waitForAuthorizationCode(
+      state,
+      options.signal,
+      options.callbackTimeoutMs,
+    )
   } catch (error) {
     options.signal?.throwIfAborted()
     if (!(error instanceof CodexOAuthError)) throw error
