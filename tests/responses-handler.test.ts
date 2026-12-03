@@ -952,6 +952,128 @@ describe("Responses Messages compaction replay", () => {
   )
 })
 
+describe("plaintext V2 history on Copilot Responses", () => {
+  const configuredModels = process.env.CAPI_PLAINTEXT_V2_MODELS
+  const protectedMessage = {
+    type: "agent_message",
+    author: "child",
+    recipient: "parent",
+    content: [{ type: "encrypted_content", encrypted_content: "test-history" }],
+  }
+  const opaque = "gAAAA" + "a".repeat(32)
+  const call = (name: string, message: string) => ({
+    type: "function_call",
+    namespace: "collaboration",
+    name,
+    call_id: "call-test",
+    arguments: JSON.stringify({ message }),
+  })
+
+  beforeEach(() => {
+    process.env.CAPI_PLAINTEXT_V2_MODELS = "other, gpt-test "
+    createResponses.mockImplementation((payload) =>
+      Promise.resolve(createResponsesResult(payload.model)),
+    )
+  })
+  afterEach(() => {
+    if (configuredModels === undefined) {
+      delete process.env.CAPI_PLAINTEXT_V2_MODELS
+    } else {
+      process.env.CAPI_PLAINTEXT_V2_MODELS = configuredModels
+    }
+  })
+
+  function post(input: unknown, stream = false, model = "gpt-test") {
+    return createApp().request("/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, stream, input }),
+    })
+  }
+
+  for (const [label, item] of [
+    ["encrypted agent message", protectedMessage],
+    ["opaque spawn", call("spawn_agent", opaque)],
+    ["opaque followup", call("followup_task", "UlQC" + "b".repeat(32))],
+    [
+      "protected argument",
+      { ...call("send_message", "test"), encrypted_function_args: ["message"] },
+    ],
+    ["malformed call", { ...call("send_message", ""), arguments: "invalid" }],
+  ] as const) {
+    test.each([false, true])(
+      `rejects ${label} before dispatch (stream=%s)`,
+      async (stream) => {
+        const response = await post([item], stream)
+        expect(createResponses).not.toHaveBeenCalled()
+        expect(response.status).toBe(400)
+        expect(await response.json()).toMatchObject({
+          error: { type: "invalid_request_error" },
+        })
+      },
+    )
+  }
+
+  test.each(["", "gpt-test-later", "GPT-TEST", "gpt-*"])(
+    "forwards native history intact with a nonmatching list %j",
+    async (models) => {
+      process.env.CAPI_PLAINTEXT_V2_MODELS = models
+      const input = [
+        protectedMessage,
+        {
+          ...call("send_message", opaque),
+          encrypted_function_args: ["message"],
+        },
+      ]
+      const response = await post(input)
+      expect(response.status).toBe(200)
+      expect(createResponses.mock.calls[0][0].input).toEqual(input)
+    },
+  )
+
+  test("uses the mapped Copilot identity for opt-in", async () => {
+    responsesHandlerDependencies.resolveMappedModel = () => "gpt-test"
+    expect((await post([protectedMessage], false, "local-alias")).status).toBe(
+      400,
+    )
+    expect(createResponses).not.toHaveBeenCalled()
+  })
+
+  test("rejects before a Messages fallback can translate a protected call", async () => {
+    state.models!.data[0].supported_endpoints = ["/v1/messages"]
+    const handleMessages = mock(() => Promise.resolve(new Response()))
+    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    const response = await post([call("send_message", opaque)])
+    expect(handleMessages).not.toHaveBeenCalled()
+    expect(createResponses).not.toHaveBeenCalled()
+    expect(response.status).toBe(400)
+  })
+
+  test("preserves ordinary history, exact tool identities and unrelated signatures", async () => {
+    const input = [
+      {
+        type: "reasoning",
+        id: "rs-test",
+        encrypted_content: opaque,
+        summary: [],
+      },
+      { type: "message", role: "user", content: opaque },
+      { ...protectedMessage, content: [{ type: "input_text", text: "hello" }] },
+      { ...call("send_message", "hello"), encrypted_function_args: [] },
+      call("wait_agent", opaque),
+      {
+        ...call("send_message", opaque),
+        namespace: "other",
+        encrypted_function_args: ["message"],
+      },
+      { type: "function_call_output", call_id: "call-test", output: opaque },
+    ]
+    const response = await post(input)
+    expect(response.status).toBe(200)
+    expect(createResponses.mock.calls[0][0].input).toEqual(input)
+  })
+})
+
 describe("responses reasoning transport isolation", () => {
   test("rejects protected history without dispatching a Messages completion", async () => {
     state.models = {
