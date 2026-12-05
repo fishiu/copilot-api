@@ -28,12 +28,14 @@ import { isCodexUserAgent } from "~/routes/models/codex-models"
 import {
   applyDefaultReasoningSummary,
   applyResponsesApiContextManagement,
+  cannotForwardGuardianHistory,
   compactInputByLatestCompaction,
   filterReasoningForTransport,
   normalizeResponsesReasoningContext,
   replayMessagesCompactionForResponses,
 } from "~/routes/responses/utils"
 import { handleResponsesViaMessages } from "~/routes/responses/messages-handler"
+import { getProtectedCollaborationHistoryError } from "~/routes/responses/plaintext-v2-history"
 import { createResponsesStreamTerminalTracker } from "~/routes/responses/stream-failure"
 import { getCodexTaskTitleModel } from "~/routes/responses/task-title"
 import {
@@ -118,6 +120,16 @@ export async function handleProviderResponsesForProvider(
   }
 
   if (shouldFallbackToMessages(c, payload.model, effectiveType)) {
+    const historyError =
+      cannotForwardGuardianHistory(payload, true) ?
+        "This route cannot preserve the original Guardian agent history."
+      : getProtectedCollaborationHistoryError(payload.input)
+    if (historyError) {
+      return c.json(
+        { error: { type: "invalid_request_error", message: historyError } },
+        400,
+      )
+    }
     filterReasoningForTransport(payload, true)
     return await handleResponsesViaMessages(c, {
       payload,

@@ -19,12 +19,19 @@ export function getPlaintextV2HistoryError(
   if (
     !payload.model
     || !models?.split(",").some((model) => model.trim() === payload.model)
-    || !Array.isArray(payload.input)
   ) {
     return undefined
   }
 
-  for (const item of payload.input) {
+  return getProtectedCollaborationHistoryError(payload.input)
+}
+
+export function getProtectedCollaborationHistoryError(
+  input: ResponsesPayload["input"],
+): string | undefined {
+  if (!Array.isArray(input)) return undefined
+
+  for (const item of input) {
     if (!isRecord(item)) continue
     if (
       item.type === "agent_message"

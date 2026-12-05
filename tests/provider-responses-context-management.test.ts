@@ -1309,6 +1309,136 @@ describe("provider Responses context management", () => {
   })
 })
 
+describe("provider Responses history across transports", () => {
+  const guardian = {
+    prompt_cache_key: "guardian:review",
+    text: { format: { type: "json_schema", name: "decision", schema: {} } },
+    input: [
+      {
+        type: "agent_message",
+        author: "child",
+        recipient: "parent",
+        content: [{ type: "input_text", text: "Task complete" }],
+        internal_chat_message_metadata_passthrough: { id: "review" },
+      },
+    ],
+  }
+  const call = {
+    type: "function_call",
+    namespace: "collaboration",
+    name: "send_message",
+    call_id: "test-call",
+    arguments: JSON.stringify({ message: "Task complete" }),
+  }
+  const protectedCall = { ...call, encrypted_function_args: ["message"] }
+
+  function post(endpoint: string, model: string, history: object) {
+    return createApp().request(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, ...history }),
+    })
+  }
+
+  beforeEach(() => {
+    providerConfig = {
+      apiKey: "provider-key",
+      authType: "x-api-key",
+      baseUrl: "https://anthropic.example",
+      name: "anthropic",
+      type: "anthropic",
+    }
+  })
+
+  test("rejects Guardian history before provider-scoped Messages conversion", async () => {
+    const response = await post(
+      "/anthropic/v1/responses",
+      "claude-test",
+      guardian,
+    )
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      error: {
+        type: "invalid_request_error",
+        message:
+          "This route cannot preserve the original Guardian agent history.",
+      },
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  test("stops at a mapped Messages target when its history cannot be represented", async () => {
+    responsesHandlerDependencies.resolveMappedModelTargets = () => [
+      "anthropic/claude-test",
+      "openai/gpt-test",
+    ]
+    const response = await post("/v1/responses", "history-route", {
+      input: [protectedCall],
+    })
+    expect(response.status).toBe(400)
+    expect(response.headers.get("x-upstream-provider")).toBe("anthropic")
+    expect(response.headers.get("x-upstream-model")).toBe("claude-test")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  test("forwards Guardian fields and protected calls intact to native Responses", async () => {
+    providerConfig = {
+      apiKey: "provider-key",
+      authType: "authorization",
+      baseUrl: "https://openai-responses.example",
+      name: "openai",
+      type: "openai-responses",
+    }
+    const history = { ...guardian, input: [...guardian.input, protectedCall] }
+    const response = await post("/v1/responses", "openai/gpt-test", history)
+    expect(response.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe("https://openai-responses.example/v1/responses")
+    expect(parseJsonRequestBody(init?.body)).toMatchObject({
+      ...history,
+      model: "gpt-test",
+    })
+  })
+
+  test("forwards ordinary plaintext collaboration calls through Messages", async () => {
+    const handleMessages = mock<
+      typeof responsesMessagesDependencies.handleCompletionPayload
+    >((c) =>
+      Promise.resolve(
+        c.json({
+          id: "msg-1",
+          type: "message",
+          role: "assistant",
+          model: "claude-test",
+          content: [{ type: "text", text: "OK" }],
+          stop_reason: "end_turn",
+          usage: { input_tokens: 5, output_tokens: 1 },
+        }),
+      ),
+    )
+    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    const response = await post("/anthropic/v1/responses", "claude-test", {
+      input: [call],
+    })
+    expect(response.status).toBe(200)
+    expect(handleMessages).toHaveBeenCalledTimes(1)
+    const [, messagesPayload] = handleMessages.mock.calls[0]
+    expect(messagesPayload.model).toBe("anthropic/claude-test")
+    expect(messagesPayload.messages[0]).toMatchObject({
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          name: "collaboration__send_message",
+          id: call.call_id,
+          input: { message: "Task complete" },
+        },
+      ],
+    })
+  })
+})
+
 describe("provider Responses Messages compaction replay", () => {
   test.each(["/v1/responses", "/openai/v1/responses"])(
     "restores summary text after context pruning on %s",
