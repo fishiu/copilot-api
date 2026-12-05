@@ -463,6 +463,59 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
     expect(res4.status).toBe(200)
   })
 
+  test.each(["close", "error"])(
+    "pulls SSE data on demand and releases the lease on source %s",
+    async (end) => {
+      const key = {
+        id: "sse-error",
+        key: "test-key",
+        rateLimit: { maxConcurrency: 1 },
+      }
+      const app = createTestApp(key)
+      const frame = new TextEncoder().encode("data: first\n\n")
+      const error = new Error("stream ended unexpectedly")
+      let pulls = 0
+      let sourceController!: ReadableStreamDefaultController<Uint8Array>
+      const source = new ReadableStream<Uint8Array>(
+        {
+          start(controller) {
+            sourceController = controller
+          },
+          pull(controller) {
+            pulls++
+            controller.enqueue(frame)
+          },
+        },
+        { highWaterMark: 0 },
+      )
+      app.post(
+        "/v1/responses",
+        () =>
+          new Response(source, {
+            headers: { "content-type": "text/event-stream" },
+          }),
+      )
+
+      const response = await app.request("/v1/responses", { method: "POST" })
+      const reader = response.body!.getReader()
+      expect(pulls).toBe(0)
+      expect(await reader.read()).toEqual({ value: frame, done: false })
+      await Bun.sleep(0)
+      expect(pulls).toBe(1)
+      expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(1)
+      if (end === "close") sourceController.close()
+      else sourceController.error(error)
+      await Bun.sleep(0)
+      expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(0)
+      if (end === "close") expect((await reader.read()).done).toBe(true)
+      else
+        expect(await reader.read().catch((reason: unknown) => reason)).toBe(
+          error,
+        )
+      expect(source.locked).toBe(false)
+    },
+  )
+
   test("holds concurrency during SSE streaming and releases on completion, cancel, abort, or error", async () => {
     const key: GatewayApiKeyConfig = {
       id: "stream-key",

@@ -67,32 +67,35 @@ function attachStreamRelease(
     lease.release()
   }
   const reader = (response.body as ReadableStream<Uint8Array>).getReader()
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const result = await reader.read()
-        if (result.done) {
-          finish()
-          controller.close()
+  // The source can close or error while the client is between reads.
+  void reader.closed.then(finish, finish)
+  // Request timing counts frames read here as delivered to the client.
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const result = await reader.read()
+          if (result.done) {
+            controller.close()
+            reader.releaseLock()
+            return
+          }
+          controller.enqueue(result.value)
+        } catch (error) {
+          controller.error(error)
           reader.releaseLock()
-          return
         }
-        controller.enqueue(result.value)
-      } catch (error) {
-        finish()
-        controller.error(error)
-        reader.releaseLock()
-      }
+      },
+      async cancel(reason) {
+        try {
+          await reader.cancel(reason)
+        } finally {
+          reader.releaseLock()
+        }
+      },
     },
-    async cancel(reason) {
-      finish()
-      try {
-        await reader.cancel(reason)
-      } finally {
-        reader.releaseLock()
-      }
-    },
-  })
+    { highWaterMark: 0 },
+  )
   c.res = new Response(body, {
     status: response.status,
     statusText: response.statusText,

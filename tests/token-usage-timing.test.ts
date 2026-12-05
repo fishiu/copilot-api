@@ -13,6 +13,11 @@ import { join } from "node:path"
 import { Hono } from "hono"
 import { streamSSE } from "hono/streaming"
 
+import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
+import {
+  removeConfiguredApiKey,
+  upsertConfiguredApiKey,
+} from "~/lib/config/config-store"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
 import {
   GatewayPlugins,
@@ -203,9 +208,21 @@ describe("persisted request timing", () => {
     { type: "response.completed", named: false, closeAfter: "first" },
     { type: "response.incomplete", named: true, closeAfter: "terminal" },
     { type: "response.failed", named: true, closeAfter: "terminal" },
+    {
+      type: "response.completed",
+      named: false,
+      closeAfter: "first",
+      limited: true,
+    },
+    {
+      type: "response.completed",
+      named: true,
+      closeAfter: "terminal",
+      limited: true,
+    },
   ])(
     "tracks actual Responses timing: %j",
-    async ({ type, named, closeAfter }) => {
+    async ({ type, named, closeAfter, limited }) => {
       const { createServer } = await import("~/server")
       const { responsesHandlerDependencies } = await import(
         "~/routes/responses/handler"
@@ -275,18 +292,30 @@ describe("persisted request timing", () => {
             finalized.resolve()
           })(),
         )
+      const key =
+        limited ?
+          {
+            id: "limited-timing",
+            key: "test-limited-timing",
+            rateLimit: { maxConcurrency: 1 },
+          }
+        : undefined
       try {
+        if (key) upsertConfiguredApiKey(key)
         const response = await createServer({
           port: 5000,
-          getApiKeys: () => [],
+          getApiKeys: key ? undefined : () => [],
         }).request("/v1/responses", {
           method: "POST",
+          headers: key ? { "x-api-key": key.key } : {},
           body: JSON.stringify({
             model: "test-model",
             input: "hello",
             stream: true,
           }),
         })
+        expect(response.status).toBe(200)
+        if (key) expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(1)
         const reader = (response.body as ReadableStream<Uint8Array>).getReader()
         const decoder = new TextDecoder()
         let text = ""
@@ -298,6 +327,7 @@ describe("persisted request timing", () => {
             closeAfter === "first"
             || (closeAfter === "terminal" && text.includes(`"type":"${type}"`))
           ) {
+            if (closeAfter === "first") await Bun.sleep(0)
             await reader.cancel()
             eof.resolve()
             break
@@ -322,12 +352,14 @@ describe("persisted request timing", () => {
         const rows = (await events()).items
         expect(rows).toHaveLength(1)
         expect(rows[0]).toMatchObject({
+          api_key_id: key?.id ?? null,
           first_token_ms: 200,
           request_outcome: outcome,
           input_tokens: 10,
           output_tokens: 50,
           total_tokens: 60,
         })
+        if (key) expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(0)
         if (closeAfter === "eof") {
           expect(rows[0]?.duration_ms).toBe(1200)
           expect(rows[0]?.output_tokens_per_second).toBe(
@@ -337,6 +369,7 @@ describe("persisted request timing", () => {
       } finally {
         eof.resolve()
         Object.assign(responsesHandlerDependencies, original)
+        if (key) removeConfiguredApiKey(key.id)
       }
     },
   )
