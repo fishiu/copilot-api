@@ -211,7 +211,9 @@ describe("persisted request timing", () => {
         "~/routes/responses/handler"
       )
       const original = { ...responsesHandlerDependencies }
-      responsesHandlerDependencies.resolveMappedModel = (model) => model
+      responsesHandlerDependencies.resolveMappedModelTargets = (model) => [
+        model,
+      ]
       responsesHandlerDependencies.findEndpointModel = (id) => ({
         id,
         name: id,

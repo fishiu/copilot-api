@@ -51,6 +51,12 @@ const zh: Locale = {
     unattributed: '未归属历史',
     keyFilter: 'API Key',
     required: '请填写密钥和非负的美元金额。',
+    rateLimit: '速率限制',
+    rpm: 'RPM（每分钟请求数）',
+    tpm: 'TPM（每分钟 Token 数）',
+    maxConcurrency: '最大并发数',
+    concurrencyShort: '并发',
+    invalidRateLimit: '速率限制（RPM、TPM、最大并发数）必须为正整数。',
   },
   clients: {
     title: '客户端接入',
@@ -757,7 +763,7 @@ const zh: Locale = {
   },
   advancedConfig: {
     modelMappingsDesc:
-      '将请求模型名映射为另一个模型 ID 或 provider/model。所有接口共用。',
+      '将请求模型名映射为另一个模型 ID 或 provider/model（多个目标用逗号分隔，按顺序自动降级兜底）。所有接口共用。',
     addMapping: '新增映射',
     mapCodex: 'Codex 一键映射',
     mapCopilot: 'GitHub Copilot 一键映射',

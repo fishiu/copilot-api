@@ -52,6 +52,13 @@ const en = {
     unattributed: 'Unattributed history',
     keyFilter: 'API key',
     required: 'Enter a key and a non-negative USD amount.',
+    rateLimit: 'Rate limit',
+    rpm: 'RPM (requests/min)',
+    tpm: 'TPM (tokens/min)',
+    maxConcurrency: 'Max concurrency',
+    concurrencyShort: 'Concurrency',
+    invalidRateLimit:
+      'Rate limits (RPM, TPM, max concurrency) must be positive integers.',
   },
   clients: {
     title: 'Client integrations',
@@ -811,7 +818,7 @@ const en = {
   },
   advancedConfig: {
     modelMappingsDesc:
-      'Map a requested model name to a target model ID or provider/model alias. Shared across all interfaces.',
+      'Map a requested model name to a target model ID or provider/model alias (comma-separated for fallback order). Shared across all interfaces.',
     addMapping: 'Add mapping',
     mapCodex: 'Map Codex models',
     mapCopilot: 'Map GitHub Copilot review',

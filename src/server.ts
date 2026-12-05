@@ -39,6 +39,10 @@ import { responsesRoutes } from "./routes/responses/route"
 import { tokenUsageRoute } from "./routes/token-usage/route"
 import { usageRoute } from "./routes/usage/route"
 import { videoRoutes } from "./routes/videos/route"
+import {
+  UPSTREAM_MODEL_HEADER,
+  UPSTREAM_PROVIDER_HEADER,
+} from "./services/upstream-failover"
 export interface CreateServerOptions {
   networkExposed?: boolean
   getApiKeys?: () => Array<string>
@@ -102,7 +106,20 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.use(
     cors({
       ...(networkExposed ? { origin: resolveSameOriginCorsOrigin } : {}),
-      exposeHeaders: ["X-API-Key-Usage-Isolated", GATEWAY_INSTANCE_HEADER],
+      exposeHeaders: [
+        "X-API-Key-Usage-Isolated",
+        GATEWAY_INSTANCE_HEADER,
+        UPSTREAM_PROVIDER_HEADER,
+        UPSTREAM_MODEL_HEADER,
+        "Retry-After",
+        "X-RateLimit-Source",
+        "X-RateLimit-Limit-Requests",
+        "X-RateLimit-Remaining-Requests",
+        "X-RateLimit-Reset-Requests",
+        "X-RateLimit-Limit-Tokens",
+        "X-RateLimit-Remaining-Tokens",
+        "X-RateLimit-Reset-Tokens",
+      ],
     }),
   )
   server.use(

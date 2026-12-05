@@ -67,6 +67,7 @@ const providerSchema = z.looseObject({
   baseUrl: z.string().optional(),
   modelsDevProviderId: z.string().optional(),
   apiKey: z.string().optional(),
+  apiKeys: z.array(nonEmptyString).optional(),
   authType: z
     .enum([
       "authorization",
@@ -113,6 +114,13 @@ export const appConfigSchema = z.looseObject({
                   ),
               })
               .optional(),
+            rateLimit: z
+              .looseObject({
+                rpm: positiveInteger.optional(),
+                tpm: positiveInteger.optional(),
+                maxConcurrency: positiveInteger.optional(),
+              })
+              .optional(),
           }),
         )
         .optional(),
@@ -121,7 +129,12 @@ export const appConfigSchema = z.looseObject({
     })
     .optional(),
   providers: z.record(z.string(), providerSchema).optional(),
-  modelMappings: z.record(nonEmptyString, nonEmptyString).optional(),
+  modelMappings: z
+    .record(
+      nonEmptyString,
+      z.union([nonEmptyString, z.array(nonEmptyString).min(1)]),
+    )
+    .optional(),
   extraPrompts: stringMap.optional(),
   smallModels: stringMap.optional(),
   contextManagement: z
